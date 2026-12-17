@@ -1,9 +1,13 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/theme/app_theme.dart';
+import '../../core/validation/indian_mobile_validator.dart';
 import '../../viewmodels/auth_viewmodel.dart';
+import '../../widgets/app_error_banner.dart';
 import '../home/home_view.dart';
 
 class OtpView extends StatefulWidget {
@@ -30,6 +34,8 @@ class _OtpViewState extends State<OtpView> {
 
   Timer? timer;
   int remainingSeconds = 30;
+  bool _isResending = false;
+  String? _otpError;
 
   @override
   void initState() {
@@ -55,15 +61,44 @@ class _OtpViewState extends State<OtpView> {
     });
   }
 
+  void _applyOtp(String value) {
+    final cleaned = value.replaceAll(RegExp(r'\D'), '');
+    final digits = cleaned.length > 6 ? cleaned.substring(0, 6) : cleaned;
+
+    for (var index = 0; index < otpControllers.length; index++) {
+      otpControllers[index].text = index < digits.length ? digits[index] : '';
+    }
+
+    final focusIndex = digits.isEmpty ? 0 : (digits.length > 6 ? 5 : digits.length - 1);
+    focusNodes[focusIndex].requestFocus();
+
+    setState(() => _otpError = null);
+  }
+
+  Future<void> _pasteOtp() async {
+    final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = clipboard?.text ?? '';
+    if (text.trim().isEmpty) {
+      setState(() => _otpError = 'No OTP found in the clipboard.');
+      return;
+    }
+    _applyOtp(text);
+  }
+
   Future<void> verifyOtp() async {
+    if (!IndianMobileValidator.isValid(widget.rawPhoneNumber)) {
+      setState(() => _otpError = IndianMobileValidator.message);
+      return;
+    }
+
     final otp = otpControllers.map((controller) => controller.text).join();
 
     if (!RegExp(r'^[0-9]{4,9}$').hasMatch(otp)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter the complete OTP')),
-      );
+      setState(() => _otpError = 'Please enter the complete OTP.');
       return;
     }
+
+    setState(() => _otpError = null);
 
     final authViewModel = context.read<AuthViewModel>();
     final success = await authViewModel.verifyOtp(widget.rawPhoneNumber, otp);
@@ -75,61 +110,67 @@ class _OtpViewState extends State<OtpView> {
         MaterialPageRoute(builder: (_) => const HomeView()),
         (route) => false,
       );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(authViewModel.errorMessage ?? 'OTP verification failed.')),
-      );
     }
   }
 
   Future<void> resendOtp() async {
-    if (remainingSeconds > 0) return;
+    if (remainingSeconds > 0 || _isResending) return;
+    if (!IndianMobileValidator.isValid(widget.rawPhoneNumber)) {
+      setState(() => _otpError = IndianMobileValidator.message);
+      return;
+    }
+
+    setState(() {
+      _isResending = true;
+      _otpError = null;
+    });
 
     final authViewModel = context.read<AuthViewModel>();
     final success = await authViewModel.resendOtp(widget.rawPhoneNumber);
     if (!mounted) return;
 
+    setState(() => _isResending = false);
+
     if (success) {
       startTimer();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('OTP resent successfully.')),
-      );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(authViewModel.errorMessage ?? 'Unable to resend OTP.')),
-      );
+      setState(() {
+        _otpError = authViewModel.errorMessage ?? 'Unable to resend OTP.';
+      });
     }
   }
 
   Widget buildOtpField(int index) {
     return SizedBox(
       width: 48,
-      height: 55,
+      height: 56,
       child: TextFormField(
         controller: otpControllers[index],
         focusNode: focusNodes[index],
         keyboardType: TextInputType.number,
         textAlign: TextAlign.center,
         maxLength: 1,
+        maxLengthEnforcement: MaxLengthEnforcement.enforced,
+        autofillHints: index == 0 ? const [AutofillHints.oneTimeCode] : null,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
         style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-        decoration: InputDecoration(
+        decoration: const InputDecoration(
           counterText: '',
-          filled: true,
-          fillColor: Colors.white,
           contentPadding: EdgeInsets.zero,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
-          ),
         ),
         onChanged: (value) {
-          if (value.isNotEmpty && index < 5) {
+          final digits = value.replaceAll(RegExp(r'\D'), '');
+          if (digits.length > 1) {
+            _applyOtp(digits);
+            return;
+          }
+
+          otpControllers[index].text = digits;
+          setState(() => _otpError = null);
+
+          if (digits.isNotEmpty && index < 5) {
             focusNodes[index + 1].requestFocus();
-          } else if (value.isEmpty && index > 0) {
+          } else if (digits.isEmpty && index > 0) {
             focusNodes[index - 1].requestFocus();
           }
         },
@@ -155,7 +196,7 @@ class _OtpViewState extends State<OtpView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F9FC),
+      backgroundColor: AppColors.background,
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -176,13 +217,13 @@ class _OtpViewState extends State<OtpView> {
                   height: 75,
                   width: 75,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE8F0FE),
+                    color: AppColors.primarySoft,
                     borderRadius: BorderRadius.circular(22),
                   ),
                   child: const Icon(
                     Icons.lock_outline_rounded,
                     size: 38,
-                    color: Color(0xFF2563EB),
+                    color: AppColors.primary,
                   ),
                 ),
               ),
@@ -195,7 +236,7 @@ class _OtpViewState extends State<OtpView> {
                   style: TextStyle(
                     fontSize: 26,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF1E293B),
+                    color: AppColors.text,
                   ),
                 ),
               ),
@@ -209,7 +250,7 @@ class _OtpViewState extends State<OtpView> {
                   style: const TextStyle(
                     fontSize: 15,
                     height: 1.6,
-                    color: Color(0xFF64748B),
+                    color: AppColors.muted,
                   ),
                 ),
               ),
@@ -221,57 +262,81 @@ class _OtpViewState extends State<OtpView> {
                 children: List.generate(6, (index) => buildOtpField(index)),
               ),
 
-              const SizedBox(height: 35),
+              const SizedBox(height: 8),
+
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: _pasteOtp,
+                  icon: const Icon(Icons.content_paste_rounded, size: 18),
+                  label: const Text('Paste OTP'),
+                ),
+              ),
 
               Consumer<AuthViewModel>(
                 builder: (context, viewModel, _) {
-                  return SizedBox(
-                    width: double.infinity,
-                    height: 55,
-                    child: ElevatedButton(
-                      onPressed: viewModel.isLoading ? null : verifyOtp,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF2563EB),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                  final errorText = _otpError ?? viewModel.errorMessage;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (errorText != null) ...[
+                        AppErrorBanner(message: errorText),
+                        const SizedBox(height: 12),
+                      ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: viewModel.isLoading || _isResending
+                              ? null
+                              : verifyOtp,
+                          child: viewModel.isLoading
+                              ? const SizedBox(
+                                  height: 22,
+                                  width: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Text('Verify OTP'),
                         ),
                       ),
-                      child: viewModel.isLoading
-                          ? const SizedBox(
-                              height: 22,
-                              width: 22,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Text(
-                              'Verify OTP',
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                            ),
-                    ),
+                    ],
                   );
                 },
               ),
 
-              const SizedBox(height: 28),
+              const SizedBox(height: 12),
 
               Center(
                 child: TextButton(
-                  onPressed: remainingSeconds == 0 ? resendOtp : null,
-                  child: Text(
-                    remainingSeconds > 0
-                        ? 'Resend OTP in 00:${remainingSeconds.toString().padLeft(2, '0')}'
-                        : 'Resend OTP',
-                    style: TextStyle(
-                      color: remainingSeconds > 0
-                          ? const Color(0xFF94A3B8)
-                          : const Color(0xFF2563EB),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  onPressed: remainingSeconds == 0 && !_isResending
+                      ? resendOtp
+                      : null,
+                  child: _isResending
+                      ? const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            SizedBox(width: 8),
+                            Text('Resending...'),
+                          ],
+                        )
+                      : Text(
+                          remainingSeconds > 0
+                              ? 'Resend OTP in 00:${remainingSeconds.toString().padLeft(2, '0')}'
+                              : 'Resend OTP',
+                          style: TextStyle(
+                            color: remainingSeconds > 0
+                                ? AppColors.muted
+                                : AppColors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                 ),
               ),
 
@@ -280,7 +345,7 @@ class _OtpViewState extends State<OtpView> {
               const Center(
                 child: Text(
                   'Did you enter the wrong number?',
-                  style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                  style: TextStyle(color: AppColors.muted, fontSize: 13),
                 ),
               ),
 
@@ -290,7 +355,7 @@ class _OtpViewState extends State<OtpView> {
                   child: const Text(
                     'Change Mobile Number',
                     style: TextStyle(
-                      color: Color(0xFF2563EB),
+                      color: AppColors.primary,
                       fontWeight: FontWeight.w600,
                     ),
                   ),

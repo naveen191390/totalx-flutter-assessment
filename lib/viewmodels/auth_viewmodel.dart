@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../core/validation/indian_mobile_validator.dart';
 import '../services/auth_service.dart';
 
 class AuthViewModel extends ChangeNotifier {
@@ -11,6 +12,12 @@ class AuthViewModel extends ChangeNotifier {
   String? errorMessage;
 
   Future<bool> sendOtp(String phoneNumber) async {
+    if (!IndianMobileValidator.isValid(phoneNumber)) {
+      errorMessage = IndianMobileValidator.message;
+      notifyListeners();
+      return false;
+    }
+
     isLoading = true;
     errorMessage = null;
     notifyListeners();
@@ -28,6 +35,12 @@ class AuthViewModel extends ChangeNotifier {
   }
 
   Future<bool> verifyOtp(String phoneNumber, String otp) async {
+    if (!IndianMobileValidator.isValid(phoneNumber)) {
+      errorMessage = IndianMobileValidator.message;
+      notifyListeners();
+      return false;
+    }
+
     isLoading = true;
     errorMessage = null;
     notifyListeners();
@@ -45,6 +58,12 @@ class AuthViewModel extends ChangeNotifier {
   }
 
   Future<bool> resendOtp(String phoneNumber) async {
+    if (!IndianMobileValidator.isValid(phoneNumber)) {
+      errorMessage = IndianMobileValidator.message;
+      notifyListeners();
+      return false;
+    }
+
     isLoading = true;
     errorMessage = null;
     notifyListeners();

@@ -70,12 +70,15 @@ def get_users(page=1, limit=10, search="", age_category=None):
             params + [limit, offset],
         ).fetchall()
 
+        has_more = offset + len(users) < total
+
         return {
             "users": [dict(user) for user in users],
             "total": total,
             "page": page,
             "limit": limit,
-            "has_more": offset + len(users) < total,
+            "has_more": has_more,
+            "next_page": page + 1 if has_more else None,
         }
     finally:
         connection.close()

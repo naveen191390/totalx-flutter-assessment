@@ -1,10 +1,14 @@
 import 'dart:io';
 
-import 'package:image_picker/image_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/theme/app_theme.dart';
+import '../../core/validation/indian_mobile_validator.dart';
 import '../../viewmodels/user_viewmodel.dart';
+import '../../widgets/app_error_banner.dart';
 
 class AddUserView extends StatefulWidget {
   const AddUserView({super.key});
@@ -22,18 +26,38 @@ class _AddUserViewState extends State<AddUserView> {
 
   File? _image;
   bool _isSaving = false;
+  String? _saveError;
 
   Future<void> _pickImage() async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-    if (picked == null) return;
-    setState(() {
-      _image = File(picked.path);
-    });
+    try {
+      final picked = await _picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+        maxWidth: 1440,
+      );
+      if (picked == null) return;
+      setState(() {
+        _image = File(picked.path);
+        _saveError = null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saveError = 'Unable to select image. Please try again.';
+      });
+    }
+  }
+
+  void _removeImage() {
+    setState(() => _image = null);
   }
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
-    setState(() => _isSaving = true);
+    setState(() {
+      _isSaving = true;
+      _saveError = null;
+    });
 
     final error = await context.read<UserViewModel>().addUser(
           name: _nameController.text.trim(),
@@ -51,7 +75,7 @@ class _AddUserViewState extends State<AddUserView> {
       );
       Navigator.pop(context, true);
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      setState(() => _saveError = error);
     }
   }
 
@@ -66,14 +90,14 @@ class _AddUserViewState extends State<AddUserView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F9FC),
+      backgroundColor: AppColors.background,
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
-        iconTheme: const IconThemeData(color: Color(0xFF1E293B)),
+        iconTheme: const IconThemeData(color: AppColors.text),
         title: const Text(
           'Add User',
-          style: TextStyle(color: Color(0xFF1E293B), fontWeight: FontWeight.w700),
+          style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w700),
         ),
       ),
       body: SingleChildScrollView(
@@ -83,25 +107,66 @@ class _AddUserViewState extends State<AddUserView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_saveError != null) ...[
+                AppErrorBanner(message: _saveError!),
+                const SizedBox(height: 20),
+              ],
               Center(
-                child: GestureDetector(
-                  onTap: _pickImage,
-                  child: CircleAvatar(
-                    radius: 44,
-                    backgroundColor: const Color(0xFFE8F0FE),
-                    backgroundImage: _image != null ? FileImage(_image!) : null,
-                    child: _image == null
-                        ? const Icon(Icons.camera_alt_outlined, color: Color(0xFF2563EB), size: 30)
-                        : null,
-                  ),
+                child: Stack(
+                  children: [
+                    GestureDetector(
+                      onTap: _pickImage,
+                      child: CircleAvatar(
+                        radius: 48,
+                        backgroundColor: AppColors.primarySoft,
+                        backgroundImage: _image != null ? FileImage(_image!) : null,
+                        child: _image == null
+                            ? const Icon(
+                                Icons.person_rounded,
+                                color: AppColors.primary,
+                                size: 34,
+                              )
+                            : null,
+                      ),
+                    ),
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                        child: const Icon(
+                          Icons.camera_alt_rounded,
+                          color: Colors.white,
+                          size: 16,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 8),
-              const Center(
-                child: Text('Tap to select image (optional)', style: TextStyle(color: Color(0xFF64748B))),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  TextButton.icon(
+                    onPressed: _pickImage,
+                    icon: const Icon(Icons.image_outlined, size: 18),
+                    label: Text(_image == null ? 'Choose photo' : 'Change photo'),
+                  ),
+                  if (_image != null)
+                    TextButton(
+                      onPressed: _removeImage,
+                      child: const Text('Remove'),
+                    ),
+                ],
               ),
               const SizedBox(height: 28),
-              const Text('Name', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF334155))),
+              const Text('Name', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text)),
               const SizedBox(height: 8),
               TextFormField(
                 controller: _nameController,
@@ -112,22 +177,29 @@ class _AddUserViewState extends State<AddUserView> {
                 },
               ),
               const SizedBox(height: 16),
-              const Text('Phone Number', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF334155))),
+              const Text('Phone Number', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text)),
               const SizedBox(height: 8),
               TextFormField(
                 controller: _phoneController,
                 keyboardType: TextInputType.phone,
                 maxLength: 10,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(10),
+                ],
+                maxLengthEnforcement: MaxLengthEnforcement.enforced,
                 decoration: _inputDecoration('10-digit phone number').copyWith(counterText: ''),
                 validator: (value) {
                   final v = value?.trim() ?? '';
                   if (v.isEmpty) return 'Phone number is required';
-                  if (!RegExp(r'^[0-9]{10}$').hasMatch(v)) return 'Enter a valid 10-digit phone number';
+                  if (!IndianMobileValidator.isValid(v)) {
+                    return IndianMobileValidator.message;
+                  }
                   return null;
                 },
               ),
               const SizedBox(height: 16),
-              const Text('Age', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF334155))),
+              const Text('Age', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.text)),
               const SizedBox(height: 8),
               TextFormField(
                 controller: _ageController,
@@ -144,21 +216,18 @@ class _AddUserViewState extends State<AddUserView> {
               const SizedBox(height: 28),
               SizedBox(
                 width: double.infinity,
-                height: 52,
                 child: ElevatedButton(
                   onPressed: _isSaving ? null : _save,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2563EB),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
                   child: _isSaving
                       ? const SizedBox(
                           width: 22,
                           height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
                         )
-                      : const Text('Save User', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                      : const Text('Save User'),
                 ),
               ),
             ],
@@ -169,22 +238,6 @@ class _AddUserViewState extends State<AddUserView> {
   }
 
   InputDecoration _inputDecoration(String hint) {
-    return InputDecoration(
-      hintText: hint,
-      filled: true,
-      fillColor: Colors.white,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
-      ),
-    );
+    return InputDecoration(hintText: hint);
   }
 }

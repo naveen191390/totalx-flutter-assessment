@@ -6,6 +6,7 @@ from werkzeug.utils import secure_filename
 
 import config
 from database.db import DuplicatePhoneError
+from services import dev_otp_service
 from services.auth_service import (
     InvalidOtpError,
     OtpConfigurationError,
@@ -43,7 +44,7 @@ def _validate_user_fields(name, phone_number, age_text):
         return _error("Name, phone number and age are required.", 400), None
 
     if not is_valid_phone_number(phone_number):
-        return _error("Enter a valid 10-digit phone number.", 400), None
+        return _error(config.INVALID_PHONE_MESSAGE, 400), None
 
     try:
         age = int(age_text)
@@ -55,43 +56,64 @@ def _validate_user_fields(name, phone_number, age_text):
     return None, age
 
 
-def _has_valid_image_content(image, suffix):
+def _detect_image_suffix(image):
     try:
         header = image.read(16)
     except (OSError, ValueError):
-        return False
+        return None
     finally:
         try:
             image.seek(0)
         except (OSError, ValueError):
             pass
 
-    if suffix in (".jpg", ".jpeg"):
-        return header.startswith(b"\xff\xd8\xff")
+    if header.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
 
-    if suffix == ".png":
-        return header.startswith(b"\x89PNG\r\n\x1a\n")
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
 
-    if suffix == ".webp":
-        return len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP"
+    if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return ".webp"
 
-    return False
+    return None
+
+
+def _mime_matches_suffix(image, suffix):
+    mime_type = (image.mimetype or "").lower()
+    if not mime_type or mime_type in ("application/octet-stream", "binary/octet-stream"):
+        return True
+
+    allowed_mime_types = {
+        ".jpg": {"image/jpeg", "image/jpg"},
+        ".png": {"image/png"},
+        ".webp": {"image/webp"},
+    }
+    return mime_type in allowed_mime_types.get(suffix, set())
 
 
 def _save_image(image):
     if not image or not image.filename:
         return None, None
 
-    filename = secure_filename(image.filename)
-    suffix = Path(filename).suffix.lower()
-
-    if not suffix or suffix not in config.ALLOWED_IMAGE_EXTENSIONS:
+    declared_suffix = Path(secure_filename(image.filename)).suffix.lower()
+    if declared_suffix and declared_suffix not in config.ALLOWED_IMAGE_EXTENSIONS:
         return None, _error("Only PNG, JPG, JPEG and WEBP images are allowed.", 400)
 
-    if not _has_valid_image_content(image, suffix):
+    detected_suffix = _detect_image_suffix(image)
+    if not detected_suffix:
         return None, _error("Uploaded file is not a valid image.", 400)
 
-    unique_filename = f"{uuid4().hex}{suffix}"
+    if declared_suffix in (".jpg", ".jpeg") and detected_suffix != ".jpg":
+        return None, _error("Image extension does not match the uploaded image.", 400)
+
+    if declared_suffix and declared_suffix not in (".jpg", ".jpeg") and declared_suffix != detected_suffix:
+        return None, _error("Image extension does not match the uploaded image.", 400)
+
+    if not _mime_matches_suffix(image, detected_suffix):
+        return None, _error("Image content type does not match the uploaded image.", 400)
+
+    unique_filename = f"{uuid4().hex}{detected_suffix}"
     destination = config.UPLOAD_FOLDER / unique_filename
 
     try:
@@ -112,7 +134,7 @@ def _remove_image(image_path):
 @user_routes.route("/api/users", methods=["POST"])
 def create_user():
     name = request.form.get("name", "").strip()
-    phone_number = request.form.get("phone_number", "").strip()
+    phone_number = request.form.get("phone_number", "")
     age_text = request.form.get("age", "").strip()
     image = request.files.get("image")
 
@@ -190,14 +212,40 @@ def _rate_limit_error(error):
 
 
 def _request_phone_number(data):
-    phone_number = str(data.get("phone_number", "")).strip()
+    phone_number = str(data.get("phone_number", ""))
     if not is_valid_phone_number(phone_number):
-        return None, _error("Enter a valid 10-digit mobile number.", 400)
+        return None, _error(config.INVALID_PHONE_MESSAGE, 400)
     return phone_number, None
 
 
 def _client_ip():
     return request.remote_addr or "unknown"
+
+
+def _use_dev_otp():
+    return config.ENABLE_DEV_OTP
+
+
+def _is_otp_configured():
+    return _use_dev_otp() or is_configured()
+
+
+def _send_otp(phone_number):
+    if _use_dev_otp():
+        return dev_otp_service.send_otp(phone_number)
+    return send_otp(phone_number)
+
+
+def _verify_otp(phone_number, otp):
+    if _use_dev_otp():
+        return dev_otp_service.verify_otp(phone_number, otp)
+    return verify_otp(phone_number, otp)
+
+
+def _resend_otp(phone_number):
+    if _use_dev_otp():
+        return dev_otp_service.resend_otp(phone_number)
+    return resend_otp(phone_number)
 
 
 @user_routes.route("/api/auth/send-otp", methods=["POST"])
@@ -207,7 +255,7 @@ def request_otp():
     if error:
         return error
 
-    if not is_configured():
+    if not _is_otp_configured():
         return _auth_config_error()
 
     try:
@@ -216,7 +264,7 @@ def request_otp():
         return _rate_limit_error(error)
 
     try:
-        request_id = send_otp(phone_number)
+        request_id = _send_otp(phone_number)
     except OtpConfigurationError:
         return _auth_config_error()
     except OtpProviderError:
@@ -242,7 +290,7 @@ def confirm_otp():
     if not is_valid_otp(otp):
         return _error("Enter a valid 4 to 9 digit OTP.", 400)
 
-    if not is_configured():
+    if not _is_otp_configured():
         return _auth_config_error()
 
     try:
@@ -251,7 +299,7 @@ def confirm_otp():
         return _rate_limit_error(error)
 
     try:
-        verify_otp(phone_number, otp)
+        _verify_otp(phone_number, otp)
     except InvalidOtpError:
         return _error("Invalid or expired OTP.", 400)
     except OtpConfigurationError:
@@ -271,7 +319,7 @@ def repeat_otp():
     if error:
         return error
 
-    if not is_configured():
+    if not _is_otp_configured():
         return _auth_config_error()
 
     try:
@@ -280,7 +328,7 @@ def repeat_otp():
         return _rate_limit_error(error)
 
     try:
-        resend_otp(phone_number)
+        _resend_otp(phone_number)
     except OtpConfigurationError:
         return _auth_config_error()
     except OtpProviderError:

@@ -1,7 +1,11 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/theme/app_theme.dart';
+import '../../core/validation/indian_mobile_validator.dart';
 import '../../viewmodels/auth_viewmodel.dart';
+import '../../widgets/app_error_banner.dart';
 import 'otpview.dart';
 
 class LoginView extends StatefulWidget {
@@ -37,12 +41,6 @@ class _LoginViewState extends State<LoginView> {
           ),
         ),
       );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(authViewModel.errorMessage ?? 'Unable to send OTP.'),
-        ),
-      );
     }
   }
 
@@ -55,7 +53,7 @@ class _LoginViewState extends State<LoginView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F9FC),
+      backgroundColor: AppColors.background,
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -73,13 +71,13 @@ class _LoginViewState extends State<LoginView> {
                         height: 75,
                         width: 75,
                         decoration: BoxDecoration(
-                          color: const Color(0xFFE8F0FE),
+                          color: AppColors.primarySoft,
                           borderRadius: BorderRadius.circular(22),
                         ),
                         child: const Icon(
                           Icons.people_alt_rounded,
                           size: 38,
-                          color: Color(0xFF2563EB),
+                          color: AppColors.primary,
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -89,7 +87,7 @@ class _LoginViewState extends State<LoginView> {
                           fontSize: 28,
                           fontWeight: FontWeight.bold,
                           letterSpacing: 2,
-                          color: Color(0xFF1E293B),
+                          color: AppColors.text,
                         ),
                       ),
                       const SizedBox(height: 6),
@@ -97,7 +95,7 @@ class _LoginViewState extends State<LoginView> {
                         'Connect • Manage • Explore',
                         style: TextStyle(
                           fontSize: 14,
-                          color: Color(0xFF64748B),
+                          color: AppColors.muted,
                         ),
                       ),
                     ],
@@ -111,7 +109,7 @@ class _LoginViewState extends State<LoginView> {
                   style: TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF1E293B),
+                    color: AppColors.text,
                   ),
                 ),
 
@@ -119,7 +117,7 @@ class _LoginViewState extends State<LoginView> {
 
                 const Text(
                   'Enter your mobile number to continue.',
-                  style: TextStyle(fontSize: 15, color: Color(0xFF64748B)),
+                  style: TextStyle(fontSize: 15, color: AppColors.muted),
                 ),
 
                 const SizedBox(height: 35),
@@ -129,7 +127,7 @@ class _LoginViewState extends State<LoginView> {
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF334155),
+                    color: AppColors.text,
                   ),
                 ),
 
@@ -139,6 +137,11 @@ class _LoginViewState extends State<LoginView> {
                   controller: phoneController,
                   keyboardType: TextInputType.phone,
                   maxLength: 10,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(10),
+                  ],
+                  maxLengthEnforcement: MaxLengthEnforcement.enforced,
                   decoration: InputDecoration(
                     counterText: '',
                     hintText: 'Enter your phone number',
@@ -159,31 +162,10 @@ class _LoginViewState extends State<LoginView> {
                             height: 24,
                             child: VerticalDivider(
                               thickness: 1,
-                              color: Color(0xFFCBD5E1),
+                              color: AppColors.border,
                             ),
                           ),
                         ],
-                      ),
-                    ),
-                    filled: true,
-                    fillColor: Colors.white,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 18,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(
-                        color: Color(0xFF2563EB),
-                        width: 1.5,
                       ),
                     ),
                   ),
@@ -192,8 +174,8 @@ class _LoginViewState extends State<LoginView> {
                       return 'Please enter your mobile number';
                     }
 
-                    if (!RegExp(r'^[6-9][0-9]{9}$').hasMatch(value.trim())) {
-                      return 'Enter a valid 10-digit Indian mobile number';
+                    if (!IndianMobileValidator.isValid(value)) {
+                      return IndianMobileValidator.message;
                     }
 
                     return null;
@@ -203,37 +185,31 @@ class _LoginViewState extends State<LoginView> {
                 const SizedBox(height: 28),
 
                 Consumer<AuthViewModel>(
-                  builder: (context, viewModel, child) {
-                    return SizedBox(
-                      width: double.infinity,
-                      height: 55,
-                      child: ElevatedButton(
-                        onPressed: viewModel.isLoading ? null : sendOtp,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF2563EB),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                  builder: (context, viewModel, _) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (viewModel.errorMessage != null) ...[
+                          AppErrorBanner(message: viewModel.errorMessage!),
+                          const SizedBox(height: 12),
+                        ],
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton(
+                            onPressed: viewModel.isLoading ? null : sendOtp,
+                            child: viewModel.isLoading
+                                ? const SizedBox(
+                                    height: 22,
+                                    width: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Text('Continue'),
                           ),
                         ),
-                        child: viewModel.isLoading
-                            ? const SizedBox(
-                                height: 22,
-                                width: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Text(
-                                'Continue',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                      ),
+                      ],
                     );
                   },
                 ),
@@ -244,7 +220,7 @@ class _LoginViewState extends State<LoginView> {
                   child: Text(
                     'Secure mobile authentication powered by MSG91',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                    style: TextStyle(fontSize: 12, color: AppColors.muted),
                   ),
                 ),
               ],

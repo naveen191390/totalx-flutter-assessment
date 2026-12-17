@@ -8,8 +8,14 @@ import '../services/user_service.dart';
 
 class UserViewModel extends ChangeNotifier {
   final UserService _userService;
+  final Duration minimumLoadingMoreDuration;
+  final DateTime Function() _now;
 
-  UserViewModel(this._userService);
+  UserViewModel(
+    this._userService, {
+    this.minimumLoadingMoreDuration = const Duration(seconds: 4),
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
 
   final List<UserModel> users = [];
   bool isLoading = false;
@@ -18,26 +24,24 @@ class UserViewModel extends ChangeNotifier {
   String? errorMessage;
   String searchQuery = '';
   String? ageCategory;
-  int _page = 1;
-  final int _limit = 10;
+  int _nextPage = 1;
+  static const int _limit = 10;
   Timer? _searchDebounce;
   int _requestId = 0;
 
   Future<void> loadUsers({bool refresh = false}) async {
-    if (isLoading || isLoadingMore) return;
+    if (!refresh && (isLoading || isLoadingMore)) return;
     if (!refresh && !hasMore) return;
 
     final requestId = ++_requestId;
-    final nextPage = refresh ? 1 : _page;
+    final nextPage = refresh ? 1 : (_nextPage > 0 ? _nextPage : 1);
 
-    if (refresh) {
-      isLoading = true;
-      errorMessage = null;
-    } else {
-      isLoadingMore = true;
-    }
+    isLoading = refresh;
+    isLoadingMore = !refresh;
+    errorMessage = null;
     notifyListeners();
 
+    final startedAt = _now();
     try {
       final result = await _userService.fetchUsers(
         page: nextPage,
@@ -51,41 +55,89 @@ class UserViewModel extends ChangeNotifier {
       if (refresh) {
         users.clear();
       }
-      users.addAll(result);
-      _page = nextPage + 1;
-      hasMore = result.length == _limit;
+
+      final existingIds = users.map((user) => user.id).toSet();
+      final newUsers = result.users.where(
+        (user) => !existingIds.contains(user.id),
+      );
+      users.addAll(newUsers);
+
+      _nextPage = result.nextPage ?? nextPage + 1;
+      hasMore = result.hasMore;
       errorMessage = null;
     } catch (error) {
       if (requestId != _requestId) return;
       errorMessage = error.toString().replaceFirst('Exception: ', '');
       if (refresh) {
         users.clear();
+        _nextPage = 1;
+        hasMore = true;
       }
     } finally {
       if (requestId == _requestId) {
-        isLoading = false;
-        isLoadingMore = false;
-        notifyListeners();
+        if (!refresh) {
+          final elapsed = _now().difference(startedAt);
+          final remaining = minimumLoadingMoreDuration - elapsed;
+          if (remaining > Duration.zero) {
+            await Future.delayed(remaining);
+          }
+        }
+        if (requestId == _requestId) {
+          isLoading = false;
+          isLoadingMore = false;
+          notifyListeners();
+        }
       }
     }
   }
 
-  Future<void> refresh() => loadUsers(refresh: true);
+  Future<void> refresh() async {
+    _searchDebounce?.cancel();
+    _nextPage = 1;
+    hasMore = true;
+    await loadUsers(refresh: true);
+  }
+
+  void clearFilters() {
+    _searchDebounce?.cancel();
+    _requestId++;
+    searchQuery = '';
+    ageCategory = null;
+    _nextPage = 1;
+    hasMore = true;
+    errorMessage = null;
+    isLoading = false;
+    isLoadingMore = false;
+    notifyListeners();
+    loadUsers(refresh: true);
+  }
 
   void setSearchQuery(String value) {
     _searchDebounce?.cancel();
     searchQuery = value.trim();
+    _requestId++;
+    _nextPage = 1;
+    hasMore = true;
+    errorMessage = null;
+    isLoading = false;
+    isLoadingMore = false;
+    notifyListeners();
     _searchDebounce = Timer(const Duration(milliseconds: 400), () {
-      _page = 1;
-      hasMore = true;
       loadUsers(refresh: true);
     });
   }
 
   void setAgeCategory(String? value) {
+    if (ageCategory == value) return;
+    _searchDebounce?.cancel();
+    _requestId++;
     ageCategory = value;
-    _page = 1;
+    _nextPage = 1;
     hasMore = true;
+    errorMessage = null;
+    isLoading = false;
+    isLoadingMore = false;
+    notifyListeners();
     loadUsers(refresh: true);
   }
 

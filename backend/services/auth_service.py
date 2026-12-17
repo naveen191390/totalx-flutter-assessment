@@ -78,7 +78,7 @@ def is_configured():
 
 def normalize_phone_number(phone_number):
     if not is_valid_phone_number(phone_number):
-        raise ValueError("Enter a valid 10-digit mobile number.")
+        raise ValueError(config.INVALID_PHONE_MESSAGE)
 
     if not config.COUNTRY_CODE_PATTERN.fullmatch(config.MSG91_COUNTRY_CODE):
         raise OtpConfigurationError(CONFIGURATION_ERROR_MESSAGE)

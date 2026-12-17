@@ -2,6 +2,7 @@
 import 'package:provider/provider.dart';
 
 import 'core/network/api_client.dart';
+import 'core/theme/app_theme.dart';
 import 'services/auth_service.dart';
 import 'services/user_service.dart';
 import 'viewmodels/auth_viewmodel.dart';
@@ -31,9 +32,10 @@ class TotalXApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
+    return MaterialApp(
       debugShowCheckedModeBanner: false,
-      home: LoginView(),
+      theme: AppTheme.light,
+      home: const LoginView(),
     );
   }
 }

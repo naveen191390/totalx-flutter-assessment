@@ -30,16 +30,24 @@ def _positive_float_env(name, default):
     return value if value > 0 else default
 
 
+def _bool_env(name, default=False):
+    value = os.getenv(name, str(default)).strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
 MAX_CONTENT_LENGTH = 5 * 1024 * 1024
 ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
-PHONE_PATTERN = re.compile(r"^[0-9]{10}$")
+PHONE_PATTERN = re.compile(r"^[6-9][0-9]{9}$")
+INVALID_PHONE_MESSAGE = "Mobile number must be 10 digits and start with 6, 7, 8 or 9."
 OTP_PATTERN = re.compile(r"^[0-9]{4,9}$")
 COUNTRY_CODE_PATTERN = re.compile(r"^[0-9]{1,3}$")
 
 MSG91_AUTH_KEY = os.getenv("MSG91_AUTH_KEY", "").strip()
 MSG91_TEMPLATE_ID = os.getenv("MSG91_TEMPLATE_ID", "").strip()
 MSG91_COUNTRY_CODE = os.getenv("MSG91_COUNTRY_CODE", "91").strip()
+
+ENABLE_DEV_OTP = _bool_env("ENABLE_DEV_OTP", False)
 
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
