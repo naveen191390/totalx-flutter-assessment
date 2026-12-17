@@ -19,6 +19,8 @@ logging.basicConfig(
 app = Flask(__name__)
 if config.CORS_ALLOWED_ORIGINS:
     CORS(app, origins=config.CORS_ALLOWED_ORIGINS)
+else:
+    CORS(app)
 
 app.config["MAX_CONTENT_LENGTH"] = config.MAX_CONTENT_LENGTH
 
